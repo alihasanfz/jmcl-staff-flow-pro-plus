@@ -17,13 +17,22 @@ const cell = (c, v) => {
   if (c.key === 'check_in_local' && v && v !== '—') {
     return html`<span style="color:#15803d; font-weight:700;">🟢 ${v}</span>`;
   }
+  if (c.key === 'status' && v) {
+    const s = String(v).toLowerCase();
+    if (s.includes('holiday')) return html`<span class="badge" style="background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe; font-weight:700;">🎉 ${v}</span>`;
+    if (s.includes('absent')) return html`<span class="badge" style="background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; font-weight:700;">✖ ${v}</span>`;
+    if (s.includes('late')) return html`<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #fde68a; font-weight:700;">⏳ ${v}</span>`;
+    if (s.includes('present')) return html`<span class="badge" style="background:#dcfce7; color:#15803d; border:1px solid #bbf7d0; font-weight:700;">✔ ${v}</span>`;
+    if (s.includes('off') || s.includes('weekend')) return html`<span class="badge" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; font-weight:600;">☕ ${v}</span>`;
+    if (s.includes('leave')) return html`<span class="badge" style="background:#f3e8ff; color:#6b21a8; border:1px solid #e9d5ff; font-weight:600;">🌴 ${v}</span>`;
+  }
   return v;
 };
 
 export async function render(view, state) {
   const [{ types }, deptRes, userRes] = await Promise.all([get('/reports/types'), get('/users/departments'), get('/users?active=true')]);
   const today = state.meta.today;
-  const f = { type: 'attendance', from: today, to: today, month: today.slice(0, 7), department: '', userId: '', status: '' };
+  const f = { type: 'attendance', from: today.slice(0, 7) + '-01', to: today, month: today.slice(0, 7), department: '', userId: '', status: '' };
   let report = null;
   let chosen = null; // selected column keys
 
@@ -45,10 +54,11 @@ export async function render(view, state) {
               <button type="button" class="btn sm" id="rep-today" style="border-radius:14px; font-size:11.5px; padding:2px 8px;">Today</button>
               <button type="button" class="btn sm" id="rep-yest" style="border-radius:14px; font-size:11.5px; padding:2px 8px;">Yesterday</button>
               <button type="button" class="btn sm" id="rep-month" style="border-radius:14px; font-size:11.5px; padding:2px 8px;">This Month</button>
+              <button type="button" class="btn sm" id="rep-full-month" style="border-radius:14px; font-size:11.5px; padding:2px 8px;">Full Month (w/ Holidays)</button>
             </div>
             <label>Department<select name="department"><option value="">All</option>${deptRes.departments.map((d) => html`<option ${d === f.department ? 'selected' : ''}>${d}</option>`)}</select></label>
             <label>Employee<select name="userId"><option value="">Everyone</option>${userRes.users.map((u) => html`<option value="${u.id}" ${String(u.id) === f.userId ? 'selected' : ''}>${u.name}</option>`)}</select></label>`}
-          ${f.type === 'attendance' ? html`<label>Status<select name="status"><option value="">All working days</option>${['present', 'late', 'half_day', 'absent', 'leave', 'unpaid_leave'].map((s) => html`<option value="${s}" ${s === f.status ? 'selected' : ''}>${s.replace('_', ' ')}</option>`)}</select></label>` : ''}
+          ${f.type === 'attendance' ? html`<label>Status<select name="status"><option value="">All Days (Incl. Holidays &amp; Off)</option>${['present', 'late', 'half_day', 'absent', 'holiday', 'weekend', 'leave', 'unpaid_leave'].map((s) => html`<option value="${s}" ${s === f.status ? 'selected' : ''}>${s === 'weekend' ? 'Off Day' : s.replace('_', ' ')}</option>`)}</select></label>` : ''}
           ${f.type === 'leave' ? html`<label>Status<select name="status"><option value="">All</option>${['pending', 'approved', 'rejected', 'cancelled'].map((s) => html`<option ${s === f.status ? 'selected' : ''}>${s}</option>`)}</select></label>` : ''}
           <button class="btn primary" type="submit">Preview</button>
         </form>
@@ -58,6 +68,12 @@ export async function render(view, state) {
     $('#rep-today')?.addEventListener('click', () => { f.from = today; f.to = today; shell(); preview(); });
     $('#rep-yest')?.addEventListener('click', () => { const y = addDays(today, -1); f.from = y; f.to = y; shell(); preview(); });
     $('#rep-month')?.addEventListener('click', () => { f.from = today.slice(0, 7) + '-01'; f.to = today; shell(); preview(); });
+    $('#rep-full-month')?.addEventListener('click', () => {
+      const [y, m] = today.slice(0, 7).split('-').map(Number);
+      f.from = `${today.slice(0, 7)}-01`;
+      f.to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+      shell(); preview();
+    });
     $('#form').addEventListener('submit', (e) => {
       e.preventDefault();
       const prevType = f.type;

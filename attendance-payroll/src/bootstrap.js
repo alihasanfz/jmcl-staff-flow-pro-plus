@@ -49,7 +49,7 @@ async function firstRun() {
 
   // Ensure company shifts exist with precise hours and late rules:
   // 1. Store (08:00 AM – 05:00 PM) - punch after 08:00 is late (grace_minutes = 0)
-  // 2. Commercial (09:15 AM – 06:45 PM) - starts at 09:15 AM (grace_minutes = 0)
+  // 2. Commercial (09:20 AM – 07:00 PM) - starts at 09:20 AM, ends at 07:00 PM (19:00)
   // 3. ZK-uFace800 / General (09:30 AM – 07:00 PM) - starts at 09:30 AM (grace_minutes = 10)
   try {
     await query(`ALTER TABLE shifts ADD COLUMN IF NOT EXISTS allow_overtime boolean NOT NULL DEFAULT true`).catch(() => { });
@@ -58,32 +58,39 @@ async function firstRun() {
     await query(`ALTER TABLE departments ADD COLUMN IF NOT EXISTS overtime_eligible boolean NOT NULL DEFAULT true`).catch(() => { });
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS overtime_eligible boolean NOT NULL DEFAULT true`).catch(() => { });
 
+    // Migrate legacy Commercial (09:15 AM – 06:45 PM) shift in-place to Commercial (09:20 AM – 07:00 PM)
+    await query(`
+      UPDATE shifts
+         SET name = 'Commercial (09:20 AM – 07:00 PM)',
+             start_time = '09:20:00',
+             end_time = '19:00:00',
+             grace_minutes = 0,
+             early_out_grace_minutes = 10,
+             overtime_after_minutes = 30
+       WHERE name = 'Commercial (09:15 AM – 06:45 PM)'
+         AND NOT EXISTS (SELECT 1 FROM shifts WHERE name = 'Commercial (09:20 AM – 07:00 PM)')
+    `).catch(() => { });
+
     await query(`
       INSERT INTO shifts (name, start_time, end_time, break_minutes, grace_minutes, early_out_grace_minutes, overtime_after_minutes, weekly_off, allow_overtime, is_night_shift)
       VALUES 
         ('Store (08:00 AM – 05:00 PM)', '08:00:00', '17:00:00', 60, 0, 10, 30, '{5}', true, false),
-        ('Commercial (09:15 AM – 06:45 PM)', '09:15:00', '18:45:00', 60, 0, 10, 30, '{5}', false, false),
+        ('Commercial (09:20 AM – 07:00 PM)', '09:20:00', '19:00:00', 60, 0, 10, 30, '{5}', false, false),
         ('ZK-uFace800 (09:30 AM – 07:00 PM)', '09:30:00', '19:00:00', 60, 10, 10, 30, '{5}', true, false)
-      ON CONFLICT (name) DO UPDATE SET 
-        start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time,
-        break_minutes = EXCLUDED.break_minutes, grace_minutes = EXCLUDED.grace_minutes,
-        early_out_grace_minutes = EXCLUDED.early_out_grace_minutes,
-        overtime_after_minutes = EXCLUDED.overtime_after_minutes,
-        weekly_off = EXCLUDED.weekly_off,
-        allow_overtime = EXCLUDED.allow_overtime
+      ON CONFLICT (name) DO NOTHING
     `);
 
-    // Ensure company departments are configured with default shifts
+    // Ensure company departments have a default shift (without overwriting admin customizations)
     const factoryDepts = [
       { name: 'Store', code: 'STR', shiftPattern: '%Store%', ot: true },
       { name: 'Commercial', code: 'COM', shiftPattern: '%Commercial%', ot: false },
-      { name: 'Merchandiser', code: 'MER', shiftPattern: '%09:30%', ot: false },
-      { name: 'Accounts', code: 'ACC', shiftPattern: '%09:30%', ot: false },
-      { name: 'Audit', code: 'AUD', shiftPattern: '%09:30%', ot: false },
-      { name: 'Information Technology', code: 'IT', shiftPattern: '%09:30%', ot: false },
-      { name: 'Wash', code: 'WSH', shiftPattern: '%09:30%', ot: true },
-      { name: 'Purchase', code: 'PUR', shiftPattern: '%09:30%', ot: false },
-      { name: 'General', code: 'GEN', shiftPattern: '%09:30%', ot: true },
+      { name: 'Merchandiser', code: 'MER', shiftPattern: '%uFace800%', ot: false },
+      { name: 'Accounts', code: 'ACC', shiftPattern: '%uFace800%', ot: false },
+      { name: 'Audit', code: 'AUD', shiftPattern: '%uFace800%', ot: false },
+      { name: 'Information Technology', code: 'IT', shiftPattern: '%uFace800%', ot: false },
+      { name: 'Wash', code: 'WSH', shiftPattern: '%uFace800%', ot: true },
+      { name: 'Purchase', code: 'PUR', shiftPattern: '%uFace800%', ot: false },
+      { name: 'General', code: 'GEN', shiftPattern: '%uFace800%', ot: true },
     ];
     for (const d of factoryDepts) {
       await query(`
@@ -91,34 +98,34 @@ async function firstRun() {
         VALUES ($1, $2, (SELECT id FROM shifts WHERE name LIKE $3 LIMIT 1), $4)
         ON CONFLICT (name) DO UPDATE SET 
           code = COALESCE(departments.code, EXCLUDED.code),
-          default_shift_id = (SELECT id FROM shifts WHERE name LIKE $3 LIMIT 1),
-          overtime_eligible = EXCLUDED.overtime_eligible
+          default_shift_id = COALESCE(departments.default_shift_id, EXCLUDED.default_shift_id)
       `, [d.name, d.code, d.shiftPattern, d.ot]).catch(() => { });
     }
 
-    // Assign shifts to employees based on department:
-    // Store -> Store (08:00 AM)
+    // Ensure every remaining department without a default shift defaults to ZK-uFace800 (09:30 AM – 07:00 PM)
     await query(`
-      UPDATE users
-         SET shift_id = (SELECT id FROM shifts WHERE name LIKE '%Store%' LIMIT 1),
-             overtime_eligible = true
-       WHERE LOWER(department) LIKE '%store%'
-    `);
+      UPDATE departments
+         SET default_shift_id = (SELECT id FROM shifts WHERE name LIKE '%uFace800%' OR name LIKE '%09:30%' ORDER BY id LIMIT 1)
+       WHERE default_shift_id IS NULL
+    `).catch(() => { });
 
-    // Commercial -> Commercial (09:15 AM)
+    // Assign Commercial department users to Commercial shift if they were on another shift or NULL
     await query(`
       UPDATE users
-         SET shift_id = (SELECT id FROM shifts WHERE name LIKE '%Commercial%' LIMIT 1),
-             overtime_eligible = false
-       WHERE LOWER(department) LIKE '%commercial%'
-    `);
+         SET shift_id = (SELECT default_shift_id FROM departments WHERE LOWER(name) = 'commercial' LIMIT 1)
+       WHERE LOWER(TRIM(department)) = 'commercial'
+         AND (shift_id IS NULL OR shift_id IN (SELECT id FROM shifts WHERE name LIKE '%09:15%'))
+    `).catch(() => { });
 
-    // All other departments -> 09:30 AM Shift
+    // Fill shift_id from user's department default_shift_id when shift_id is missing
     await query(`
-      UPDATE users
-         SET shift_id = (SELECT id FROM shifts WHERE name LIKE '%uFace800%' OR name LIKE '%09:30%' LIMIT 1)
-       WHERE LOWER(department) NOT LIKE '%store%' AND LOWER(department) NOT LIKE '%commercial%'
-    `);
+      UPDATE users u
+         SET shift_id = d.default_shift_id
+        FROM departments d
+       WHERE u.shift_id IS NULL
+         AND (u.department_id = d.id OR LOWER(TRIM(u.department)) = LOWER(TRIM(d.name)))
+         AND d.default_shift_id IS NOT NULL
+    `).catch(() => { });
 
     // Ensure all shifts have Friday (5) as company weekly off
     await query(`

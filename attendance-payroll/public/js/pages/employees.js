@@ -562,6 +562,22 @@ export async function render(view, state) {
       const pinInput = document.querySelector('input[name="devicePin"]');
       const codeInput = document.querySelector('input[name="employeeCode"]');
       const emailInput = document.querySelector('input[name="email"]');
+      const deptSelect = document.querySelector('select[name="department"]');
+      const shiftSelect = document.querySelector('select[name="shiftId"]');
+      const otCheckbox = document.querySelector('input[name="overtimeEligible"]');
+
+      if (deptSelect && shiftSelect) {
+        deptSelect.addEventListener('change', () => {
+          const matchedDept = departments.find((d) => (d.name || '').toLowerCase() === (deptSelect.value || '').toLowerCase());
+          if (matchedDept?.default_shift_id) {
+            shiftSelect.value = String(matchedDept.default_shift_id);
+            if (otCheckbox && matchedDept.overtime_eligible !== undefined) {
+              otCheckbox.checked = matchedDept.overtime_eligible !== false;
+            }
+          }
+        });
+      }
+
       if (pinInput && isNew) {
         pinInput.addEventListener('input', () => {
           const val = pinInput.value.trim();

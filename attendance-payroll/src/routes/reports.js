@@ -1,15 +1,19 @@
 'use strict';
 const router = require('express').Router();
 const { wrap, parse, bad, forbidden } = require('../utils/http');
-const { requireRole, canView } = require('../middleware/auth');
-const { REPORT_TYPES, buildReport, toXlsx, toPdf } = require('../services/reports');
+const { requireRole, canView, isManager } = require('../middleware/auth');
+const { REPORT_TYPES, buildReport, buildEmployeeAttendanceReport, toXlsx, toPdf } = require('../services/reports');
 const { getSettings } = require('../services/settings');
 const { addDays, todayIn, diffDays } = require('../utils/time');
 const { z, date, month, id } = require('./schemas');
 
 router.use((req, res, next) => {
+  const isSelfEmpReport = req.path === '/employee-attendance' && req.query.userId && Number(req.query.userId) === req.user.id;
   if (
+    isSelfEmpReport ||
     canView(req.user, 'reports') ||
+    canView(req.user, 'attendance') ||
+    isManager(req.user) ||
     ['super_admin', 'company_admin', 'admin', 'hr_manager', 'hr_executive', 'hr', 'dept_manager', 'accounts_manager'].includes(req.user.role)
   ) {
     return next();
@@ -18,6 +22,41 @@ router.use((req, res, next) => {
 });
 
 router.get('/types', (req, res) => res.json({ types: REPORT_TYPES }));
+
+/**
+ * GET /api/reports/employee-attendance?userId=&filterType=monthly|daily|custom|yearly&month=&date=&year=&from=&to=&format=pdf|xlsx|json
+ */
+router.get('/employee-attendance', wrap(async (req, res) => {
+  const q = parse(z.object({
+    userId: id,
+    format: z.enum(['json', 'pdf', 'xlsx']).default('pdf'),
+    filterType: z.enum(['monthly', 'daily', 'custom', 'yearly']).default('monthly'),
+    month: month.optional(),
+    date: date.optional(),
+    year: z.string().regex(/^\d{4}$/).optional(),
+    from: date.optional(),
+    to: date.optional(),
+  }), req.query);
+
+  const report = await buildEmployeeAttendanceReport(q);
+  if (q.format === 'json') return res.json(report);
+
+  const emp = report.employeeProfile.employee;
+  const p = report.employeeProfile.period;
+  const slug = `${emp.employeeCode || emp.name}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const base = `Attendance_${slug}_${p.from}_to_${p.to}`;
+
+  if (q.format === 'xlsx') {
+    const buf = await toXlsx(report, p);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${base}.xlsx"`);
+    return res.send(Buffer.from(buf));
+  }
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${base}.pdf"`);
+  return toPdf(report, p, res);
+}));
 
 /**
  * GET /api/reports/:type?format=json|pdf|xlsx&from&to&month&userId&department&status&columns=a,b,c

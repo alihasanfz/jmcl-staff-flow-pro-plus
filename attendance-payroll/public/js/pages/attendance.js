@@ -113,6 +113,9 @@ export async function render(view, state) {
               <button type="button" class="btn sm ${f.from === addDays(today, -6) ? 'primary' : ''}" id="btn-quick-7d" style="border-radius:16px; padding:3px 10px; font-size:12px;">
                 Last 7 Days
               </button>
+              <button type="button" class="btn sm ${f.from === (today.slice(0, 7) + '-01') && f.to > today ? 'primary' : ''}" id="btn-quick-month" style="border-radius:16px; padding:3px 10px; font-size:12px;" title="Show full month including Holidays">
+                Full Month
+              </button>
               ${tab === 'daily' && canEditAttendance ? html`
                 <button class="btn primary sm" id="add-att-btn" style="border-radius:16px; padding:3px 12px; font-size:12px; margin-left:8px;">${icon('plus')} Add Record</button>
               ` : ''}
@@ -122,10 +125,10 @@ export async function render(view, state) {
 
         <form class="filters" id="filters">
           <label>From
-            <input type="date" name="from" value="${f.from}" max="${today}">
+            <input type="date" name="from" value="${f.from}">
           </label>
           <label>To
-            <input type="date" name="to" value="${f.to}" max="${today}">
+            <input type="date" name="to" value="${f.to}">
           </label>
           <label>Terminal / Device
             <select name="deviceSn">
@@ -240,6 +243,13 @@ export async function render(view, state) {
 
     $('#btn-quick-7d')?.addEventListener('click', () => {
       f.from = addDays(today, -6); f.to = today;
+      shell(); load();
+    });
+
+    $('#btn-quick-month')?.addEventListener('click', () => {
+      const [y, m] = today.slice(0, 7).split('-').map(Number);
+      f.from = `${today.slice(0, 7)}-01`;
+      f.to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
       shell(); load();
     });
 
@@ -492,7 +502,7 @@ export async function render(view, state) {
                 <td class="r">${fmtMin(r.late_minutes)}</td>
                 <td class="r">${fmtMin(r.early_out_minutes)}</td>
                 <td class="r">${r.overtime_minutes ? html`${fmtMin(r.overtime_minutes)}${r.off_day_work ? html` <span class="small muted">off day</span>` : ''}` : '—'}</td>
-                <td>${r.off_day_work && r.status === 'present' ? html`<span class="badge" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; font-weight:700;">🟢 Present (Off Day)</span>` : badge(r.status)}</td>
+                <td>${r.off_day_work && r.status === 'present' ? html`<span class="badge" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; font-weight:700;">🟢 Present (Off Day)</span>` : r.status === 'holiday' ? html`<span class="badge" style="background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe; font-weight:700;">🎉 Holiday${r.holiday_name ? ` · ${r.holiday_name}` : ''}</span>` : badge(r.status)}</td>
                 ${isMgr ? html`
                   <td class="r">
                     <div class="action-btns">

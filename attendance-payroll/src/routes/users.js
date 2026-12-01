@@ -185,12 +185,33 @@ router.post('/', wrap(async (req, res) => {
     }
   }
 
-  // Ensure default shift (prefer uFace800 shift: 09:30 - 19:00)
-  let shiftId = d.shiftId || null;
+  // Sync department name & auto-apply department shift if shiftId not explicitly supplied
+  let deptName = d.department || 'General';
+  let deptDefaultShiftId = null;
+  let deptOtEligible = null;
+  if (d.departmentId) {
+    const { rows: [dept] } = await query('SELECT name, default_shift_id, overtime_eligible FROM departments WHERE id = $1', [d.departmentId]);
+    if (dept) {
+      deptName = dept.name;
+      deptDefaultShiftId = dept.default_shift_id;
+      deptOtEligible = dept.overtime_eligible;
+    }
+  } else if (deptName) {
+    const { rows: [dept] } = await query('SELECT id, name, default_shift_id, overtime_eligible FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1', [deptName]);
+    if (dept) {
+      deptName = dept.name;
+      deptDefaultShiftId = dept.default_shift_id;
+      deptOtEligible = dept.overtime_eligible;
+    }
+  }
+
+  // Ensure default shift (prefer selected department's default shift, then uFace800 shift)
+  let shiftId = d.shiftId || deptDefaultShiftId || null;
   if (!shiftId) {
     const { rows: [defShift] } = await query(`SELECT id FROM shifts ORDER BY (name LIKE '%uFace800%') DESC, id ASC LIMIT 1`);
     if (defShift) shiftId = defShift.id;
   }
+  const effectiveOt = req.body.overtimeEligible !== undefined ? (d.overtimeEligible !== false) : (deptOtEligible !== null ? deptOtEligible : true);
 
   // Emergency contact formatting (prevent [object Object])
   let emergencyContactObj = {};
@@ -203,12 +224,6 @@ router.post('/', wrap(async (req, res) => {
     emergencyContactObj = d.emergencyContact;
   }
 
-  // Sync department name if departmentId is supplied
-  let deptName = d.department || 'General';
-  if (d.departmentId) {
-    const { rows: [dept] } = await query('SELECT name FROM departments WHERE id = $1', [d.departmentId]);
-    if (dept) deptName = dept.name;
-  }
   let desgName = d.designation || 'Staff';
   if (d.designationId) {
     const { rows: [desg] } = await query('SELECT name FROM designations WHERE id = $1', [d.designationId]);
@@ -234,7 +249,7 @@ router.post('/', wrap(async (req, res) => {
     [code, pin, d.name, email, d.phone || '', d.address || '', d.photo || '', await bcrypt.hash(pw, 10), pw, d.role || 'employee',
      deptName, d.departmentId || null, desgName, d.designationId || null, d.branchId || null, d.managerId || null,
      d.employmentType || 'permanent', d.gender || '', d.dob || null, d.bloodGroup || '', d.nidNumber || '', JSON.stringify(emergencyContactObj),
-     shiftId, basic, totalAllow, d.joinDate || null, d.active !== false, JSON.stringify(d.permissions || {}), d.overtimeEligible !== false]
+     shiftId, basic, totalAllow, d.joinDate || null, d.active !== false, JSON.stringify(d.permissions || {}), effectiveOt]
   );
 
   // Save salary structure
@@ -264,7 +279,7 @@ router.post('/', wrap(async (req, res) => {
 
 const handleUserUpdate = async (req, res) => {
   const uid = parse(id, req.params.id);
-  const { rows: [target] } = await query('SELECT id, role, device_pin FROM users WHERE id = $1', [uid]);
+  const { rows: [target] } = await query('SELECT id, role, device_pin, department, shift_id FROM users WHERE id = $1', [uid]);
   if (!target) throw notFound('Employee not found');
   const updateBody = body.extend({
     password: z.string().trim().min(1).optional().or(z.literal('').transform(() => undefined)),
@@ -280,9 +295,17 @@ const handleUserUpdate = async (req, res) => {
   }
 
   // Update department/designation names if IDs are changed
+  let resolvedDept = null;
   if (d.departmentId) {
-    const { rows: [dept] } = await query('SELECT name FROM departments WHERE id = $1', [d.departmentId]);
-    if (dept) d.department = dept.name;
+    const { rows: [dept] } = await query('SELECT id, name, default_shift_id, overtime_eligible FROM departments WHERE id = $1', [d.departmentId]);
+    if (dept) { d.department = dept.name; resolvedDept = dept; }
+  } else if (d.department) {
+    const { rows: [dept] } = await query('SELECT id, name, default_shift_id, overtime_eligible FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1', [d.department]);
+    if (dept) { d.department = dept.name; d.departmentId = dept.id; resolvedDept = dept; }
+  }
+  // If department changed and no explicit new shift was selected, auto-apply the department's default shift
+  if (resolvedDept && resolvedDept.default_shift_id && d.department !== target.department && (d.shiftId === undefined || d.shiftId === target.shift_id)) {
+    d.shiftId = resolvedDept.default_shift_id;
   }
   if (d.designationId) {
     const { rows: [desg] } = await query('SELECT name FROM designations WHERE id = $1', [d.designationId]);

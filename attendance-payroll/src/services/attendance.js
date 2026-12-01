@@ -205,13 +205,14 @@ async function backfillPin(userId, pin) {
 }
 
 /** Filterable attendance listing (used by the API and by reports). */
-async function listAttendance({ from, to, userId, department, status, deviceSn, limit = 5000 }) {
+async function listAttendance({ from, to, userId, department, status, deviceSn, limit = 5000, sortOrder = 'desc' }) {
   const { timezone } = await getSettings();
   const params = [timezone, from, to];
   let where = 'a.work_date BETWEEN $2 AND $3';
   if (userId) { params.push(userId); where += ` AND a.user_id = $${params.length}`; }
   if (department) { params.push(department); where += ` AND u.department = $${params.length}`; }
   if (status && !deviceSn) { params.push(status); where += ` AND a.status = $${params.length}`; }
+  const dir = sortOrder === 'asc' ? 'ASC' : 'DESC';
 
   if (deviceSn) {
     params.push(deviceSn);
@@ -253,16 +254,20 @@ async function listAttendance({ from, to, userId, department, status, deviceSn, 
               a.worked_minutes, a.late_minutes, a.early_out_minutes, a.overtime_minutes,
               a.missing_checkout, a.off_day_work, a.status AS raw_status,
               s.name AS shift_name, s.start_time::text AS shift_start, s.grace_minutes AS shift_grace,
+              h.name AS holiday_name,
+              oda.reason AS off_day_reason,
               COALESCE(d.name, ${snParam}) AS device_name,
               ${snParam} AS device_sn
          FROM attendance a
          JOIN users u ON u.id = a.user_id
          LEFT JOIN shifts s ON s.id = a.shift_id
+         LEFT JOIN holidays h ON h.date = a.work_date
+         LEFT JOIN off_day_assignments oda ON oda.user_id = a.user_id AND oda.date = a.work_date
          LEFT JOIN devices d ON UPPER(d.serial_number) = UPPER(${snParam})
         WHERE ${where}
-        ORDER BY (EXISTS (
+        ORDER BY ${sortOrder === 'asc' ? 'a.work_date ASC, u.employee_code ASC, u.name ASC' : `(EXISTS (
           SELECT 1 FROM punch_logs pl WHERE pl.user_id = a.user_id AND to_char(pl.punched_at AT TIME ZONE $1, 'YYYY-MM-DD') = a.work_date::text AND UPPER(pl.device_sn) = UPPER(${snParam})
-        )) DESC, a.work_date DESC, u.name
+        )) DESC, a.work_date DESC, u.name`}
         LIMIT ${limitParam}`, params);
 
     const resultRows = rows.map((r) => {
@@ -270,13 +275,17 @@ async function listAttendance({ from, to, userId, department, status, deviceSn, 
       const isFriday = new Date(`${r.work_date}T00:00:00Z`).getUTCDay() === 5;
       let finalStatus = r.raw_status;
       if (!hasDevicePunch) {
-        if (isFriday || ['leave', 'unpaid_leave', 'holiday', 'weekend'].includes(r.raw_status)) {
-          finalStatus = r.raw_status === 'holiday' ? 'holiday' : (['leave', 'unpaid_leave'].includes(r.raw_status) ? r.raw_status : 'weekend');
+        if (r.raw_status === 'holiday' || r.holiday_name) {
+          finalStatus = 'holiday';
+        } else if (['leave', 'unpaid_leave'].includes(r.raw_status)) {
+          finalStatus = r.raw_status;
+        } else if (isFriday || r.raw_status === 'weekend' || r.off_day_reason) {
+          finalStatus = 'weekend';
         } else {
           finalStatus = 'absent';
         }
       } else {
-        if (isFriday || r.off_day_work) {
+        if (isFriday || r.off_day_work || r.holiday_name || r.off_day_reason) {
           finalStatus = 'present';
         } else if (r.shift_start && r.check_in_local) {
           const [ih, im] = r.check_in_local.split(':').map(Number);
@@ -329,14 +338,18 @@ async function listAttendance({ from, to, userId, department, status, deviceSn, 
             to_char(a.check_out AT TIME ZONE $1, 'HH24:MI') AS check_out_local,
             a.worked_minutes, a.late_minutes, a.early_out_minutes, a.overtime_minutes,
             a.missing_checkout, a.off_day_work, a.punch_count, s.name AS shift_name,
+            h.name AS holiday_name,
+            oda.reason AS off_day_reason,
             COALESCE(d.name, a.check_in_device_sn, a.device_sn, '—') AS device_name,
             COALESCE(a.check_in_device_sn, a.device_sn, u.primary_device_sn, '') AS device_sn
        FROM attendance a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN shifts s ON s.id = a.shift_id
+       LEFT JOIN holidays h ON h.date = a.work_date
+       LEFT JOIN off_day_assignments oda ON oda.user_id = a.user_id AND oda.date = a.work_date
        LEFT JOIN devices d ON UPPER(d.serial_number) = UPPER(COALESCE(a.check_in_device_sn, a.device_sn, u.primary_device_sn))
       WHERE ${where}
-      ORDER BY a.work_date DESC, u.name
+      ORDER BY a.work_date ${dir}, ${sortOrder === 'asc' ? 'u.employee_code ASC, u.name ASC' : 'u.name ASC'}
       LIMIT $${params.length}`, params);
   return rows;
 }
@@ -360,7 +373,7 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
   const { timezone: tz } = await getSettings();
   const today = todayIn(tz);
 
-  // 1. Fetch user details
+  // 1. Fetch user details (falling back to department default shift when user shift_id is NULL)
   const { rows: userRows } = await query(
     `SELECT u.id, u.name, u.employee_code, u.email, u.phone, u.department, u.designation,
             u.active, u.join_date::text AS join_date, u.device_pin, u.shift_id, u.overtime_eligible,
@@ -368,7 +381,8 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
             s.name AS shift_name, s.start_time::text AS shift_start, s.end_time::text AS shift_end,
             s.grace_minutes, s.early_out_grace_minutes, s.overtime_after_minutes, s.weekly_off
        FROM users u
-       LEFT JOIN shifts s ON s.id = COALESCE(u.shift_id, (SELECT id FROM shifts ORDER BY id LIMIT 1))
+       LEFT JOIN departments dept ON (dept.id = u.department_id OR LOWER(TRIM(dept.name)) = LOWER(TRIM(u.department)))
+       LEFT JOIN shifts s ON s.id = COALESCE(u.shift_id, dept.default_shift_id, (SELECT id FROM shifts ORDER BY id LIMIT 1))
       WHERE u.id = $1`, [userId]);
 
   if (!userRows.length) {
@@ -408,14 +422,17 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
     await rebuildRange(rangeFrom, lastRebuildDate, { userId }).catch(() => {});
   }
 
-  // 4. Fetch holidays, leaves, attendance records, and raw uFace 800 punches
-  const [holidaysRes, leavesRes, attRes, punchesRes] = await Promise.all([
+  // 4. Fetch holidays, leaves, custom off days, attendance records, and raw uFace 800 punches
+  const [holidaysRes, leavesRes, offDaysRes, attRes, punchesRes] = await Promise.all([
     query(`SELECT date::text AS date, name FROM holidays WHERE date BETWEEN $1 AND $2`, [rangeFrom, rangeTo]),
     query(`SELECT lr.start_date::text AS s, lr.end_date::text AS e, lt.name AS leave_type, lt.paid
              FROM leave_requests lr
              JOIN leave_types lt ON lt.id = lr.leave_type_id
             WHERE lr.user_id = $1 AND lr.status = 'approved' AND lr.start_date <= $2 AND lr.end_date >= $3`,
       [userId, rangeTo, rangeFrom]),
+    query(`SELECT date::text AS date, reason, assignment_type
+             FROM off_day_assignments
+            WHERE user_id = $1 AND date BETWEEN $2 AND $3`, [userId, rangeFrom, rangeTo]).catch(() => ({ rows: [] })),
     query(`SELECT a.id, a.work_date::text AS work_date,
                   to_char(a.check_in AT TIME ZONE $1, 'HH24:MI') AS cin,
                   to_char(a.check_out AT TIME ZONE $1, 'HH24:MI') AS cout,
@@ -449,6 +466,7 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
   ]);
 
   const holidaysMap = new Map(holidaysRes.rows.map((h) => [h.date, h.name]));
+  const offDayMap = new Map(offDaysRes.rows.map((o) => [o.date, o]));
   const leaves = leavesRes.rows;
   const attMap = new Map(attRes.rows.map((a) => [a.work_date, a]));
   const punchesByDate = new Map();
@@ -468,6 +486,7 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
   let leaveDays = 0;
   let weekendDays = 0;
   let holidayDays = 0;
+  let periodHolidayDays = 0;
   let totalWorkedMinutes = 0;
   let totalLateMinutes = 0;
   let totalEarlyOutMinutes = 0;
@@ -485,10 +504,12 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
     const dayName = DAY_NAMES[dayOfWeek];
     const isWeeklyOff = (employee.weekly_off || []).includes(dayOfWeek) || dayOfWeek === 5;
     const holidayName = holidaysMap.get(d) || null;
+    const customOff = offDayMap.get(d) || null;
     const leave = leaves.find((l) => l.s <= d && l.e >= d) || null;
     const att = attMap.get(d) || null;
     const rawPunches = punchesByDate.get(d) || [];
     const isPastOrToday = d <= today;
+    const beforeJoin = Boolean(employee.join_date && d < employee.join_date);
 
     let status = 'scheduled';
     let checkIn = att?.cin_12h || (rawPunches[0] ? rawPunches[0].punch_time_12h : null);
@@ -498,15 +519,17 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
     let earlyOutMinutes = att?.early_out_minutes || 0;
     let overtimeMinutes = att?.overtime_minutes || 0;
 
-    if (att && ['present', 'late', 'half_day'].includes(att.status)) {
+    if (beforeJoin) {
+      status = 'scheduled';
+    } else if (att && ['present', 'late', 'half_day'].includes(att.status)) {
       status = att.late_minutes > 0 ? 'late' : att.status;
     } else if (rawPunches.length > 0) {
       status = 'present';
-    } else if (leave) {
-      status = 'leave';
     } else if (holidayName) {
       status = 'holiday';
-    } else if (isWeeklyOff) {
+    } else if (leave) {
+      status = leave.paid === false ? 'unpaid_leave' : 'leave';
+    } else if (customOff || isWeeklyOff) {
       status = 'weekend';
     } else if (isPastOrToday) {
       status = 'absent';
@@ -514,13 +537,15 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
       status = 'scheduled';
     }
 
+    if (status === 'holiday') periodHolidayDays++;
+
     // Accumulate summary metrics for past/current days
-    if (isPastOrToday) {
+    if (isPastOrToday && !beforeJoin) {
       if (status === 'weekend') {
         weekendDays++;
       } else if (status === 'holiday') {
         holidayDays++;
-      } else if (status === 'leave') {
+      } else if (status === 'leave' || status === 'unpaid_leave') {
         leaveDays++;
       } else {
         totalWorkingDays++;
@@ -547,6 +572,8 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
       scheduledEnd: (employee.shift_end || '18:00:00').slice(0, 5),
       checkIn: checkIn || '—',
       checkOut: checkOut || '—',
+      checkIn24: att?.cin || null,
+      checkOut24: att?.cout || null,
       workedMinutes,
       workedHours: Number((workedMinutes / 60).toFixed(1)),
       lateMinutes,
@@ -554,9 +581,12 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
       overtimeMinutes,
       overtimeHours: Number((overtimeMinutes / 60).toFixed(1)),
       status,
+      offDayWork: Boolean(att?.off_day_work),
+      missingCheckout: Boolean(att?.missing_checkout),
       device: 'ZK-uFace 800',
       deviceSn: 'ZK-UFACE800-01',
       holidayName,
+      offDayReason: customOff?.reason || (isWeeklyOff ? 'Weekly Off (Friday)' : null),
       leaveType: leave?.leave_type || null,
       punchCount: rawPunches.length,
       punches: rawPunches.map((p) => ({
@@ -623,7 +653,8 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
       absentDays,
       leaveDays,
       weekendDays,
-      holidayDays,
+      holidayDays: periodHolidayDays || holidayDays,
+      holidayDaysPast: holidayDays,
       totalWorkingHours,
       avgDailyWorkingHours,
       totalLateMinutes,
@@ -631,7 +662,7 @@ async function getEmployeeAttendanceProfile(userId, { filterType = 'monthly', da
       totalOvertimeHours,
       attendancePercentage,
     },
-    dailyHistory: [...dailyHistory].reverse(), // most recent date first for table display
+    dailyHistory, // strictly chronological serial order starting from Day 1
     calendar: calendarMap,
     analytics: {
       labels: chartLabels,

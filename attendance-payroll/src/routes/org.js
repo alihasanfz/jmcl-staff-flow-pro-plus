@@ -94,11 +94,19 @@ router.get('/holidays', wrap(async (req, res) => {
 router.post('/holidays', holidayManager, wrap(async (req, res) => {
   const h = parse(z.object({ date, name: z.string().trim().min(1).max(100) }), req.body);
   await query('INSERT INTO holidays (date, name) VALUES ($1,$2) ON CONFLICT (date) DO UPDATE SET name = EXCLUDED.name', [h.date, h.name]);
+  try {
+    const { rebuildRange } = require('../services/attendance');
+    await rebuildRange(h.date, h.date);
+  } catch (_) {}
   res.status(201).json({ ok: true });
 }));
 router.delete('/holidays/:date', holidayManager, wrap(async (req, res) => {
   const d = parse(date, req.params.date);
   await query('DELETE FROM holidays WHERE date = $1', [d]);
+  try {
+    const { rebuildRange } = require('../services/attendance');
+    await rebuildRange(d, d);
+  } catch (_) {}
   res.json({ ok: true });
 }));
 

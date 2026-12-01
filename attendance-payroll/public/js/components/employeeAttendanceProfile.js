@@ -1,6 +1,6 @@
 // Employee Attendance Analytics & Detailed Profile Component
 // Strictly uses ONLY ZKTeco uFace 800 (ZK-UFACE800-01 / RKQ4262500336) actual attendance records.
-import { get, patch } from '../api.js';
+import { get, patch, download, qs } from '../api.js';
 import { html, setHTML, $, $$, esc, icon, toast } from '../ui.js';
 
 let activeProfileOverlay = null;
@@ -101,24 +101,27 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
     const s = data.summary;
     const p = data.period;
 
-    // Filter history table records
+    // Filter history table records (keeps strict chronological Day-1 ascending order)
     const filteredHistory = (data.dailyHistory || []).filter((row) => {
       const matchSearch = !historySearch ||
         row.date.includes(historySearch) ||
         row.dayName.toLowerCase().includes(historySearch.toLowerCase()) ||
-        row.status.toLowerCase().includes(historySearch.toLowerCase());
+        row.status.toLowerCase().includes(historySearch.toLowerCase()) ||
+        (row.holidayName && row.holidayName.toLowerCase().includes(historySearch.toLowerCase()));
       if (!matchSearch) return false;
       if (historyStatusFilter === 'present') return ['present', 'late', 'half_day'].includes(row.status);
       if (historyStatusFilter === 'late') return row.lateMinutes > 0;
       if (historyStatusFilter === 'absent') return row.status === 'absent';
-      if (historyStatusFilter === 'leave') return row.status === 'leave';
+      if (historyStatusFilter === 'holiday') return row.status === 'holiday';
+      if (historyStatusFilter === 'leave') return ['leave', 'unpaid_leave'].includes(row.status);
       if (historyStatusFilter === 'weekend') return ['weekend', 'holiday'].includes(row.status);
       return true;
     });
 
     const totalPages = Math.ceil(filteredHistory.length / PAGE_SIZE) || 1;
     const currentPage = Math.min(historyPage, totalPages);
-    const pagedHistory = filteredHistory.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+    const pagedStartIdx = (currentPage - 1) * PAGE_SIZE;
+    const pagedHistory = filteredHistory.slice(pagedStartIdx, pagedStartIdx + PAGE_SIZE);
 
     setHTML(overlay, html`
       <div class="eap-container" id="eap-printable-area">
@@ -160,11 +163,17 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
           </div>
 
           <div class="eap-header-actions no-print">
+            <button type="button" class="eap-btn-action pdf" id="eap-btn-pdf" title="Download Stylish Chronological PDF Report">
+              ${icon('download') || '📄'} Download PDF
+            </button>
+            <button type="button" class="eap-btn-action excel" id="eap-btn-excel" title="Download Stylish Excel (.xlsx) Report">
+              📊 Export Excel
+            </button>
             <button type="button" class="eap-btn-action" id="eap-btn-print" title="Print Attendance Report">
               ${icon('printer') || '🖨️'} Print
             </button>
-            <button type="button" class="eap-btn-action" id="eap-btn-csv" title="Export to CSV/Excel">
-              ${icon('download') || '📥'} Export CSV
+            <button type="button" class="eap-btn-action" id="eap-btn-csv" title="Export Raw CSV">
+              📥 CSV
             </button>
             <button type="button" class="eap-btn-close" id="eap-btn-close" aria-label="Close Profile">×</button>
           </div>
@@ -450,6 +459,7 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
                 <option value="present" ${historyStatusFilter === 'present' ? 'selected' : ''}>Present</option>
                 <option value="late" ${historyStatusFilter === 'late' ? 'selected' : ''}>Late Arrivals</option>
                 <option value="absent" ${historyStatusFilter === 'absent' ? 'selected' : ''}>Absent</option>
+                <option value="holiday" ${historyStatusFilter === 'holiday' ? 'selected' : ''}>Holidays</option>
                 <option value="leave" ${historyStatusFilter === 'leave' ? 'selected' : ''}>Approved Leave</option>
                 <option value="weekend" ${historyStatusFilter === 'weekend' ? 'selected' : ''}>Weekend / Off</option>
               </select>
@@ -460,6 +470,7 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
             <table class="roster-table eap-table">
               <thead>
                 <tr>
+                  <th>SL</th>
                   <th>Date &amp; Day</th>
                   <th>Shift Schedule</th>
                   <th>Check-In (IN)</th>
@@ -468,14 +479,15 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
                   <th>Late Duration</th>
                   <th>Early Leave</th>
                   <th>Overtime</th>
-                  <th>Status</th>
+                  <th>Status / Holiday</th>
                   <th>Terminal / Machine</th>
                   <th class="no-print">Audit Punches</th>
                 </tr>
               </thead>
               <tbody>
-                ${pagedHistory.length ? pagedHistory.map((row) => html`
+                ${pagedHistory.length ? pagedHistory.map((row, rIdx) => html`
                   <tr>
+                    <td class="muted small font-mono">${pagedStartIdx + rIdx + 1}</td>
                     <td>
                       <div style="font-weight:700; color:var(--text);">${row.date}</div>
                       <span class="muted" style="font-size:11px;">${row.dayName}</span>
@@ -520,17 +532,17 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
                     </td>
                     <td>
                       ${row.status === 'present' ? html`
-                        <span class="status-pill present">◆ Present</span>
+                        <span class="status-pill present">◆ Present${row.offDayWork ? ' (Off Day)' : ''}</span>
                       ` : row.status === 'late' ? html`
                         <span class="status-pill late">◆ Late</span>
                       ` : row.status === 'absent' ? html`
                         <span class="status-pill absent">◆ Absent</span>
-                      ` : row.status === 'leave' ? html`
-                        <span class="status-pill leave">🌴 Leave</span>
+                      ` : row.status === 'leave' || row.status === 'unpaid_leave' ? html`
+                        <span class="status-pill leave">🌴 ${row.leaveType || 'Leave'}</span>
                       ` : row.status === 'holiday' ? html`
-                        <span class="status-pill waiting">🎉 Holiday</span>
+                        <span class="status-pill" style="background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe;">🎉 Holiday${row.holidayName ? ` · ${row.holidayName}` : ''}</span>
                       ` : row.status === 'weekend' ? html`
-                        <span class="status-pill waiting">☕ Weekend</span>
+                        <span class="status-pill waiting">☕ ${row.offDayReason || 'Weekly Off'}</span>
                       ` : html`
                         <span class="status-pill waiting">Scheduled</span>
                       `}
@@ -548,7 +560,7 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
                   </tr>
                 `) : html`
                   <tr>
-                    <td colspan="11" class="empty" style="padding:40px; text-align:center;">
+                    <td colspan="12" class="empty" style="padding:40px; text-align:center;">
                       No attendance history records match the current filter.
                     </td>
                   </tr>
@@ -607,6 +619,9 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
             <span class="cal-status-tag ${rec.status}">${rec.status}</span>
           </div>
           <div class="cal-day-body">
+            ${rec.status === 'holiday' && rec.holidayName ? html`
+              <div class="small" style="font-weight:700; color:#3730a3; font-size:10.5px; line-height:1.25;">🎉 ${rec.holidayName}</div>
+            ` : ''}
             ${rec.checkIn && rec.checkIn !== '—' ? html`
               <div class="cal-time in">IN: ${rec.checkIn}</div>
             ` : ''}
@@ -767,6 +782,58 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
         reader.readAsDataURL(file);
       });
     }
+
+    // Download PDF directly
+    const pdfBtn = $('#eap-btn-pdf', overlay);
+    pdfBtn?.addEventListener('click', async () => {
+      const orig = pdfBtn.innerHTML;
+      pdfBtn.disabled = true;
+      pdfBtn.textContent = 'Generating PDF...';
+      try {
+        await download(`/reports/employee-attendance${qs({
+          userId: data.employee.id,
+          format: 'pdf',
+          filterType: filter.filterType,
+          month: filter.month,
+          date: filter.date,
+          year: filter.year,
+          from: filter.from,
+          to: filter.to,
+        })}`);
+        toast('PDF Attendance Report downloaded successfully', 'ok');
+      } catch (err) {
+        toast(err.message || 'Failed to download PDF', 'bad');
+      } finally {
+        pdfBtn.disabled = false;
+        pdfBtn.innerHTML = orig;
+      }
+    });
+
+    // Download Stylish Excel (.xlsx) directly
+    const excelBtn = $('#eap-btn-excel', overlay);
+    excelBtn?.addEventListener('click', async () => {
+      const orig = excelBtn.innerHTML;
+      excelBtn.disabled = true;
+      excelBtn.textContent = 'Generating Excel...';
+      try {
+        await download(`/reports/employee-attendance${qs({
+          userId: data.employee.id,
+          format: 'xlsx',
+          filterType: filter.filterType,
+          month: filter.month,
+          date: filter.date,
+          year: filter.year,
+          from: filter.from,
+          to: filter.to,
+        })}`);
+        toast('Excel Attendance Report exported successfully', 'ok');
+      } catch (err) {
+        toast(err.message || 'Failed to export Excel', 'bad');
+      } finally {
+        excelBtn.disabled = false;
+        excelBtn.innerHTML = orig;
+      }
+    });
 
     // Print
     $('#eap-btn-print', overlay)?.addEventListener('click', () => {
@@ -1002,11 +1069,17 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
       ['Attendance Percentage', `${s.attendancePercentage}%`],
       [],
       ['DAILY ATTENDANCE HISTORY'],
-      ['Date', 'Day', 'Shift', 'Scheduled Start', 'Scheduled End', 'Actual Check-In', 'Actual Check-Out', 'Working Hours', 'Late Minutes', 'Early Leave', 'Overtime Hours', 'Status', 'Machine Device'],
+      ['SL', 'Date', 'Day', 'Shift', 'Scheduled Start', 'Scheduled End', 'Actual Check-In', 'Actual Check-Out', 'Working Hours', 'Late Minutes', 'Early Leave', 'Overtime Hours', 'Status / Holiday', 'Machine Device'],
     ];
 
-    for (const r of data.dailyHistory) {
+    data.dailyHistory.forEach((r, idx) => {
+      const statusTxt = r.status === 'holiday'
+        ? `Holiday${r.holidayName ? ` - ${r.holidayName}` : ''}`
+        : r.status === 'weekend'
+          ? (r.offDayReason || 'Weekly Off')
+          : r.status;
       rows.push([
+        idx + 1,
         r.date,
         r.dayName,
         r.shiftName,
@@ -1018,10 +1091,10 @@ export async function showEmployeeAttendanceProfile(userId, initialFilter = {}) 
         r.lateMinutes,
         r.earlyOutMinutes,
         r.overtimeHours,
-        r.status,
+        statusTxt,
         'ZK-uFace 800',
       ]);
-    }
+    });
 
     const csvContent = '\uFEFF' + rows.map((e) => e.map((cell) => `"${String(cell || '').replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

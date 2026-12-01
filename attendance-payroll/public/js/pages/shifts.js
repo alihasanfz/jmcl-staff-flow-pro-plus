@@ -11,7 +11,7 @@ export async function render(view) {
       <div class="row between">
         <div>
           <h2>${t('shifts')}</h2>
-          <p class="muted">Configure work schedules, start/end hours (Store: 08:00 AM, Commercial: 09:15 AM, General: 09:30 AM), grace periods, and overtime eligibility.</p>
+          <p class="muted">Configure work schedules, start/end hours (Store: 08:00 AM, Commercial: 09:20 AM – 07:00 PM, General: 09:30 AM – 07:00 PM), grace periods, and overtime eligibility.</p>
         </div>
         <button class="btn primary" id="add-shift">${icon('plus')} ${t('add')} ${t('shift')}</button>
       </div>

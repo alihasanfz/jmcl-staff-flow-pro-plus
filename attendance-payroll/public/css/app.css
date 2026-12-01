@@ -3004,6 +3004,33 @@ svg {
   background: var(--line-2);
   border-color: #cbd5e1;
 }
+.eap-btn-action.pdf {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+  color: #ffffff;
+  border-color: #b91c1c;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.22);
+}
+.eap-btn-action.pdf:hover {
+  background: linear-gradient(135deg, #b91c1c 0%, #991b1b 100%);
+  border-color: #991b1b;
+  transform: translateY(-1px);
+}
+.eap-btn-action.excel {
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  color: #ffffff;
+  border-color: #15803d;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.22);
+}
+.eap-btn-action.excel:hover {
+  background: linear-gradient(135deg, #15803d 0%, #166534 100%);
+  border-color: #166534;
+  transform: translateY(-1px);
+}
+.eap-btn-action:disabled {
+  opacity: 0.65;
+  cursor: wait;
+  transform: none;
+}
 .eap-btn-close {
   width: 36px;
   height: 36px;

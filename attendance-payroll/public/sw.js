@@ -1,5 +1,5 @@
 /* Service worker: offline app shell + Web Push for attendance exceptions. */
-const VERSION = 'v3.8';
+const VERSION = 'v3.9';
 const SHELL = `ap-shell-${VERSION}`;
 const ASSETS = ['/', '/css/app.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/favicon.svg'];
 
