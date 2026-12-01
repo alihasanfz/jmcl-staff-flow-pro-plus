@@ -611,16 +611,11 @@ function registerFonts(doc) {
 
 /** Stream a modern, executive paginated PDF into `res`. */
 async function toPdf(report, params = {}, res) {
-  const ep = report.employeeProfile || null;
-  const singlePageEmp = Boolean(ep && report.rows.length <= 32);
-  const landscape = ep ? false : report.columns.length > 6;
-
+  const landscape = report.columns.length > 6;
   const doc = new PDFDocument({
     size: 'A4',
     layout: landscape ? 'landscape' : 'portrait',
-    margins: singlePageEmp
-      ? { top: 18, bottom: 18, left: 20, right: 20 }
-      : { top: 24, bottom: 24, left: 26, right: 26 },
+    margin: 28,
     bufferPages: true,
     info: { Title: report.title, Author: 'Jeans Manufacturing Company Ltd.' },
   });
@@ -629,96 +624,76 @@ async function toPdf(report, params = {}, res) {
 
   const left = doc.page.margins.left;
   const usable = doc.page.width - left - doc.page.margins.right;
-
-  // Compact Portrait column weights when rendering Single-Page Employee Attendance Sheet
-  const effectiveCols = singlePageEmp
-    ? report.columns.map((c) => {
-        if (c.key === 'sl') return { ...c, width: 0.4 };
-        if (c.key === 'work_date') return { ...c, width: 1.0 };
-        if (c.key === 'day_name') return { ...c, width: 0.55 };
-        if (c.key === 'shift_name') return { ...c, header: 'Shift', width: 1.25 };
-        if (c.key === 'check_in_local') return { ...c, width: 0.9 };
-        if (c.key === 'check_out_local') return { ...c, width: 0.98 };
-        if (c.key === 'worked_minutes') return { ...c, header: 'Work(h)', width: 0.72 };
-        if (c.key === 'late_minutes') return { ...c, header: 'Late', width: 0.58 };
-        if (c.key === 'early_out_minutes') return { ...c, header: 'Early', width: 0.58 };
-        if (c.key === 'overtime_minutes') return { ...c, header: 'OT(h)', width: 0.62 };
-        if (c.key === 'status') return { ...c, width: 1.55 };
-        return c;
-      })
-    : report.columns;
-
-  const totalWeight = effectiveCols.reduce((t, c) => t + c.width, 0);
-  const cols = effectiveCols.map((c) => ({ ...c, w: (c.width / totalWeight) * usable }));
-  const fontSize = singlePageEmp ? 7.4 : (cols.length > 11 ? 7.2 : cols.length > 8 ? 8 : 8.5);
+  const totalWeight = report.columns.reduce((t, c) => t + c.width, 0);
+  const cols = report.columns.map((c) => ({ ...c, w: (c.width / totalWeight) * usable }));
+  const fontSize = cols.length > 11 ? 7.2 : cols.length > 8 ? 8 : 8.5;
+  const rowH = fontSize + 10;
   const INK = '#0F172A';
   const MUTED = '#475569';
+  const ep = report.employeeProfile || null;
 
   const drawHeaderCard = () => {
-    const startY = singlePageEmp ? 18 : 22;
-    const bannerH = singlePageEmp ? 40 : 48;
+    const startY = 22;
     // Executive Navy Header Banner
-    doc.roundedRect(left, startY, usable, bannerH, 5).fill('#0F2942');
-    doc.rect(left, startY, 5, bannerH).fill('#0284C7');
+    doc.roundedRect(left, startY, usable, 48, 5).fill('#0F2942');
+    doc.rect(left, startY, 5, 48).fill('#0284C7');
 
-    doc.font(f.bold).fontSize(singlePageEmp ? 13 : 15).fillColor('#FFFFFF')
-      .text('JEANS MANUFACTURING COMPANY LTD.', left + 12, startY + (singlePageEmp ? 6 : 8), { width: usable * 0.62, lineBreak: false });
-    doc.font(f.bold).fontSize(singlePageEmp ? 8.5 : 9.5).fillColor('#38BDF8')
-      .text(String(report.title || 'ATTENDANCE REPORT').toUpperCase(), left + 12, startY + (singlePageEmp ? 23 : 28), { width: usable * 0.62, lineBreak: false });
+    doc.font(f.bold).fontSize(15).fillColor('#FFFFFF')
+      .text('JEANS MANUFACTURING COMPANY LTD.', left + 14, startY + 8, { width: usable * 0.65, lineBreak: false });
+    doc.font(f.bold).fontSize(9.5).fillColor('#38BDF8')
+      .text(String(report.title || 'ATTENDANCE REPORT').toUpperCase(), left + 14, startY + 28, { width: usable * 0.65, lineBreak: false });
 
     // Right side Period & Print badge
     const dhakaTime = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short', year: 'numeric' });
     const periodText = ep
       ? `${ep.period.from}  to  ${ep.period.to}`
       : (report.subtitle || periodLabel(params));
-    doc.font(f.bold).fontSize(singlePageEmp ? 8.5 : 9).fillColor('#FFFFFF')
-      .text(periodText, left + usable - 220, startY + (singlePageEmp ? 7 : 10), { width: 208, align: 'right', lineBreak: false });
-    doc.font(f.regular).fontSize(7.2).fillColor('#CBD5E1')
-      .text(`Printed: ${dhakaTime} · Days: ${report.rows.length}`, left + usable - 220, startY + (singlePageEmp ? 22 : 26), { width: 208, align: 'right', lineBreak: false });
+    doc.font(f.bold).fontSize(9).fillColor('#FFFFFF')
+      .text(periodText, left + usable - 250, startY + 10, { width: 236, align: 'right', lineBreak: false });
+    doc.font(f.regular).fontSize(7.5).fillColor('#CBD5E1')
+      .text(`Printed: ${dhakaTime} (Dhaka) · Records: ${report.rows.length}`, left + usable - 250, startY + 26, { width: 236, align: 'right', lineBreak: false });
 
-    let y = startY + bannerH + (singlePageEmp ? 6 : 8);
+    let y = startY + 56;
 
     if (ep) {
       const e = ep.employee;
       const s = ep.summary;
-      const empCardH = singlePageEmp ? 32 : 38;
 
       // Employee Identity Card
-      doc.roundedRect(left, y, usable, empCardH, 4).fillAndStroke('#F8FAFC', '#CBD5E1');
-      doc.font(f.bold).fontSize(singlePageEmp ? 9.5 : 10.5).fillColor(INK)
-        .text(`${e.name}`, left + 10, y + (singlePageEmp ? 5 : 6), { width: usable * 0.45, lineBreak: false });
-      doc.font(f.regular).fontSize(singlePageEmp ? 7.3 : 8).fillColor(MUTED)
-        .text(`ID: ${e.employeeCode}  |  PIN: ${e.biometricPin}  |  Dept: ${e.department} (${e.designation})`, left + 10, y + (singlePageEmp ? 18 : 21), { width: usable * 0.58, lineBreak: false });
+      doc.roundedRect(left, y, usable, 38, 4).fillAndStroke('#F8FAFC', '#CBD5E1');
+      doc.font(f.bold).fontSize(10.5).fillColor(INK)
+        .text(`${e.name}`, left + 10, y + 6, { width: usable * 0.45, lineBreak: false });
+      doc.font(f.regular).fontSize(8).fillColor(MUTED)
+        .text(`ID: ${e.employeeCode}   |   PIN: ${e.biometricPin}   |   Dept: ${e.department} (${e.designation})`, left + 10, y + 21, { width: usable * 0.55, lineBreak: false });
 
-      doc.font(f.bold).fontSize(singlePageEmp ? 7.6 : 8.5).fillColor('#0369A1')
-        .text(`Shift: ${e.shiftName}`, left + usable * 0.48, y + (singlePageEmp ? 5.5 : 7), { width: usable * 0.50, align: 'right', lineBreak: false });
-      doc.font(f.regular).fontSize(singlePageEmp ? 7.2 : 8).fillColor(MUTED)
-        .text(`Time: ${e.shiftStart} - ${e.shiftEnd}  |  Joined: ${e.joinDate || '—'}  |  uFace 800`, left + usable * 0.48, y + (singlePageEmp ? 18 : 21), { width: usable * 0.50, align: 'right', lineBreak: false });
-      y += empCardH + (singlePageEmp ? 5 : 6);
+      doc.font(f.bold).fontSize(8.5).fillColor('#0369A1')
+        .text(`Shift: ${e.shiftName} (${e.shiftStart} - ${e.shiftEnd})`, left + usable * 0.52, y + 7, { width: usable * 0.46, align: 'right', lineBreak: false });
+      doc.font(f.regular).fontSize(8).fillColor(MUTED)
+        .text(`Joined: ${e.joinDate || '—'}   |   Device: ZK-uFace 800`, left + usable * 0.52, y + 21, { width: usable * 0.46, align: 'right', lineBreak: false });
+      y += 44;
 
       // 8 Modern KPI Summary Boxes
       const kpis = [
         { lbl: 'WORK DAYS', val: String(s.totalWorkingDays), bg: '#EFF6FF', brd: '#BFDBFE', fg: '#1D4ED8' },
         { lbl: 'PRESENT', val: String(s.presentDays), bg: '#ECFDF5', brd: '#A7F3D0', fg: '#15803D' },
         { lbl: 'ON TIME', val: String(s.onTimeDays), bg: '#F0FDFA', brd: '#99F6E4', fg: '#0F766E' },
-        { lbl: 'LATE', val: `${s.lateDays} (${s.totalLateMinutes}m)`, bg: '#FFFBEB', brd: '#FDE68A', fg: '#B45309' },
+        { lbl: 'LATE DAYS', val: `${s.lateDays} (${s.totalLateMinutes}m)`, bg: '#FFFBEB', brd: '#FDE68A', fg: '#B45309' },
         { lbl: 'ABSENT', val: String(s.absentDays), bg: '#FEF2F2', brd: '#FECACA', fg: '#B91C1C' },
         { lbl: 'HOLIDAYS', val: String(s.holidayDays), bg: '#EEF2FF', brd: '#C7D2FE', fg: '#3730A3' },
-        { lbl: 'OFF/LEAVE', val: `${s.weekendDays}/${s.leaveDays}`, bg: '#F5F3FF', brd: '#DDD6FE', fg: '#6D28D9' },
-        { lbl: 'HRS / OT', val: `${s.totalWorkingHours}h/${s.totalOvertimeHours}h`, bg: '#F1F5F9', brd: '#CBD5E1', fg: '#0F2942' },
+        { lbl: 'OFF / LEAVE', val: `${s.weekendDays} / ${s.leaveDays}`, bg: '#F5F3FF', brd: '#DDD6FE', fg: '#6D28D9' },
+        { lbl: 'HOURS / OT', val: `${s.totalWorkingHours}h / ${s.totalOvertimeHours}h`, bg: '#F1F5F9', brd: '#CBD5E1', fg: '#0F2942' },
       ];
-      const gap = singlePageEmp ? 4 : 5;
-      const boxH = singlePageEmp ? 27 : 32;
+      const gap = 5;
       const boxW = (usable - gap * (kpis.length - 1)) / kpis.length;
       kpis.forEach((k, idx) => {
         const bx = left + idx * (boxW + gap);
-        doc.roundedRect(bx, y, boxW, boxH, 4).fillAndStroke(k.bg, k.brd);
-        doc.font(f.bold).fontSize(singlePageEmp ? 5.8 : 6.5).fillColor(MUTED)
-          .text(k.lbl, bx + 2, y + (singlePageEmp ? 4 : 5), { width: boxW - 4, align: 'center', lineBreak: false });
-        doc.font(f.bold).fontSize(singlePageEmp ? 8.2 : 9.5).fillColor(k.fg)
-          .text(k.val, bx + 2, y + (singlePageEmp ? 13.5 : 16), { width: boxW - 4, align: 'center', lineBreak: false });
+        doc.roundedRect(bx, y, boxW, 32, 4).fillAndStroke(k.bg, k.brd);
+        doc.font(f.bold).fontSize(6.5).fillColor(MUTED)
+          .text(k.lbl, bx + 4, y + 5, { width: boxW - 8, align: 'center', lineBreak: false });
+        doc.font(f.bold).fontSize(9.5).fillColor(k.fg)
+          .text(k.val, bx + 4, y + 16, { width: boxW - 8, align: 'center', lineBreak: false });
       });
-      y += boxH + (singlePageEmp ? 6 : 8);
+      y += 40;
     } else {
       // Multi-employee metadata & quick summary ribbon
       const counts = { present: 0, late: 0, absent: 0, holiday: 0, weekend: 0, leave: 0 };
@@ -744,33 +719,23 @@ async function toPdf(report, params = {}, res) {
     return y;
   };
 
-  let y = drawHeaderCard();
-  // Dynamically fit 1-31 rows comfortably on 1 single A4 Portrait page when singlePageEmp is true
-  const reserveFooterSpace = singlePageEmp ? 82 : 28;
-  const maxBodyBottom = doc.page.height - doc.page.margins.bottom - reserveFooterSpace;
-  const headerBarH = singlePageEmp ? 18 : fontSize + 14;
-  const rowH = singlePageEmp && report.rows.length > 0
-    ? Math.min(18.5, Math.max(13.5, Math.floor((maxBodyBottom - y - headerBarH - 6) / report.rows.length * 10) / 10))
-    : (fontSize + 10);
-
-  const drawTableHeader = (hy) => {
-    doc.roundedRect(left, hy, usable, headerBarH, 3).fill('#0F2942');
-    doc.rect(left, hy + headerBarH - 1.5, usable, 1.5).fill('#0284C7');
+  const drawTableHeader = (y) => {
+    doc.roundedRect(left, y, usable, rowH + 5, 3).fill('#0F2942');
+    doc.rect(left, y + rowH + 3.5, usable, 1.5).fill('#0284C7');
     let x = left;
     for (const c of cols) {
       const align = c.align || (['int', 'money', 'hours'].includes(c.type) ? 'right' : (['work_date', 'day_name', 'employee_code', 'check_in_local', 'check_out_local', 'status'].includes(c.key) ? 'center' : 'left'));
       doc.font(f.bold).fontSize(fontSize).fillColor('#FFFFFF')
-        .text(c.header, x + 3, hy + (headerBarH - fontSize) / 2, { width: c.w - 6, height: fontSize + 2, ellipsis: true, align, lineBreak: false });
+        .text(c.header, x + 4, y + 6, { width: c.w - 8, height: fontSize + 2, ellipsis: true, align, lineBreak: false });
       x += c.w;
     }
-    return hy + headerBarH + 2;
+    return y + rowH + 6;
   };
 
-  const drawCell = (text, c, x, cy, rowData, bold = false) => {
+  const drawCell = (text, c, x, y, rowData, bold = false) => {
     let color = INK;
     let isBold = bold;
     const align = c.align || (['int', 'money', 'hours'].includes(c.type) ? 'right' : (['work_date', 'day_name', 'employee_code', 'check_in_local', 'check_out_local'].includes(c.key) ? 'center' : 'left'));
-    const textY = cy + Math.max(2, (rowH - fontSize) / 2);
 
     if (c.key === 'sl') {
       color = MUTED;
@@ -791,32 +756,25 @@ async function toPdf(report, params = {}, res) {
       color = '#0F172A';
     } else if (c.key === 'status' && rowData) {
       const theme = statusTheme(rowData.raw_status, text);
-      const padX = 2.5;
-      const padY = Math.max(1.8, (rowH - (fontSize + 4)) / 2);
-      const pillH = Math.max(10, rowH - padY * 2);
-      doc.roundedRect(x + padX, cy + padY, Math.max(18, c.w - padX * 2), pillH, 3).fill(theme.pillBg);
-      const pillFont = Math.max(6.4, fontSize - 0.5);
-      doc.font(f.bold).fontSize(pillFont).fillColor(theme.fg)
-        .text(text, x + padX + 2, cy + (rowH - pillFont) / 2, { width: Math.max(14, c.w - padX * 2 - 4), height: pillFont + 2, ellipsis: true, align: 'center', lineBreak: false });
+      // Draw sleek rounded pill inside status cell
+      const padX = 3;
+      const padY = 2.5;
+      doc.roundedRect(x + padX, y + padY, Math.max(20, c.w - padX * 2), rowH - padY * 2, 3).fill(theme.pillBg);
+      doc.font(f.bold).fontSize(Math.max(6.8, fontSize - 0.5)).fillColor(theme.fg)
+        .text(text, x + padX + 3, y + 5, { width: Math.max(14, c.w - padX * 2 - 6), height: fontSize + 2, ellipsis: true, align: 'center', lineBreak: false });
       return;
     }
 
-    // For compact single-page Portrait, trim long shift prefix if needed (e.g. show "09:30 - 19:00" cleanly)
-    let displayTxt = text;
-    if (singlePageEmp && c.key === 'shift_name' && text.length > 22) {
-      const m = text.match(/\((\d{2}:\d{2}\s*[AP]M\s*[–-]\s*\d{2}:\d{2}\s*[AP]M|\d{2}:\d{2}\s*-\s*\d{2}:\d{2})\)/i);
-      if (m) displayTxt = m[1];
-    }
-
     doc.font(isBold ? f.bold : f.regular).fontSize(fontSize).fillColor(color)
-      .text(displayTxt, x + 3, textY, { width: c.w - 6, height: fontSize + 2, ellipsis: true, align, lineBreak: false });
+      .text(text, x + 4, y + 5, { width: c.w - 8, height: fontSize + 2, ellipsis: true, align, lineBreak: false });
   };
 
+  let y = drawHeaderCard();
   y = drawTableHeader(y);
 
   const bottom = () => doc.page.height - doc.page.margins.bottom - 24;
   report.rows.forEach((r, i) => {
-    if (!singlePageEmp && y + rowH > bottom()) {
+    if (y + rowH > bottom()) {
       doc.addPage();
       y = drawTableHeader(doc.page.margins.top);
     }
@@ -829,7 +787,7 @@ async function toPdf(report, params = {}, res) {
     }
 
     // Subtle row bottom border
-    doc.moveTo(left, y + rowH).lineTo(left + usable, y + rowH).lineWidth(0.4).strokeColor('#E2E8F0').stroke();
+    doc.moveTo(left, y + rowH).lineTo(left + usable, y + rowH).lineWidth(0.5).strokeColor('#E2E8F0').stroke();
 
     let x = left;
     for (const c of cols) {
@@ -846,46 +804,44 @@ async function toPdf(report, params = {}, res) {
   if (!report.rows.length) {
     doc.font(f.regular).fontSize(10).fillColor(MUTED).text('No records match these filters.', left, y + 14, { lineBreak: false });
   } else {
-    if (!singlePageEmp && y + rowH + 42 > bottom()) {
+    if (y + rowH + 42 > bottom()) {
       doc.addPage();
       y = doc.page.margins.top;
     }
-    const totH = singlePageEmp ? 18 : rowH + 2;
-    doc.roundedRect(left, y + 2, usable, totH, 3).fill('#0F2942');
+    // Totals Footer Bar
+    doc.roundedRect(left, y + 2, usable, rowH + 2, 3).fill('#0F2942');
     let x = left;
     cols.forEach((c, i) => {
       const val = i === 0 ? 'Total' : (c.sum ? textValue(c, report.totals[c.key]) : '');
       const align = c.align || (['int', 'money', 'hours'].includes(c.type) ? 'right' : 'center');
       doc.font(f.bold).fontSize(fontSize).fillColor('#FFFFFF')
-        .text(val, x + 3, y + 2 + (totH - fontSize) / 2, { width: c.w - 6, height: fontSize + 2, ellipsis: true, align, lineBreak: false });
+        .text(val, x + 4, y + 7, { width: c.w - 8, height: fontSize + 2, ellipsis: true, align, lineBreak: false });
       x += c.w;
     });
-    y += totH + (singlePageEmp ? 28 : 34);
+    y += rowH + 34;
 
-    // Signature lines (anchored safely above page footer)
-    const maxSigY = doc.page.height - doc.page.margins.bottom - 34;
-    const sigY = Math.min(y, maxSigY);
-    const sigW = singlePageEmp ? 120 : 140;
+    // Signature lines
+    const sigW = 140;
     const sigLabels = ['Prepared By', 'HR / Admin Officer', 'Authorized Signature'];
     sigLabels.forEach((lbl, idx) => {
       const sx = left + (usable / 3) * idx + (usable / 3 - sigW) / 2;
-      doc.moveTo(sx, sigY).lineTo(sx + sigW, sigY).lineWidth(0.7).strokeColor('#94A3B8').stroke();
-      doc.font(f.bold).fontSize(7.5).fillColor(MUTED).text(lbl, sx, sigY + 4, { width: sigW, align: 'center', lineBreak: false });
+      doc.moveTo(sx, y).lineTo(sx + sigW, y).lineWidth(0.7).strokeColor('#94A3B8').stroke();
+      doc.font(f.bold).fontSize(7.5).fillColor(MUTED).text(lbl, sx, y + 4, { width: sigW, align: 'center', lineBreak: false });
     });
   }
 
-  // Draw page footers with bottom margin temporarily zeroed so PDFKit never spawns blank pages
+  // Draw page footers with bottom margin temporarily zeroed so PDFKit never spawns extra blank pages
   const dhakaFoot = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short', year: 'numeric' });
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
     const savedBottomMargin = doc.page.margins.bottom;
     doc.page.margins.bottom = 0;
-    const fy = doc.page.height - 18;
+    const fy = doc.page.height - 22;
     doc.moveTo(left, fy - 4).lineTo(left + usable, fy - 4).lineWidth(0.5).strokeColor('#CBD5E1').stroke();
-    doc.font(f.regular).fontSize(7.2).fillColor(MUTED)
-      .text(`Jeans Manufacturing Company Ltd. · ZKTeco Biometric Attendance & Payroll System`, left, fy, { width: usable * 0.65, align: 'left', lineBreak: false });
-    doc.font(f.bold).fontSize(7.2).fillColor(MUTED)
+    doc.font(f.regular).fontSize(7.5).fillColor(MUTED)
+      .text(`Jeans Manufacturing Company Ltd. · ZKTeco Biometric Attendance & Payroll System`, left, fy, { width: usable * 0.6, align: 'left', lineBreak: false });
+    doc.font(f.bold).fontSize(7.5).fillColor(MUTED)
       .text(`Page ${i + 1} of ${range.count}   ·   ${dhakaFoot}`, left, fy, { width: usable, align: 'right', lineBreak: false });
     doc.page.margins.bottom = savedBottomMargin;
   }
