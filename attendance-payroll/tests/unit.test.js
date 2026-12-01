@@ -82,6 +82,47 @@ test('store shift starts 08:00 AM and grace is 0 (late after 08:00)', () => {
   assert.equal(latePunch.late_minutes, 1);
 });
 
+test('zero-grace late rule: 09:21 for Commercial (09:20) and 09:31 for General (09:30) are late by 1 min', () => {
+  const commShift = { start_time: '09:20:00', end_time: '19:00:00', break_minutes: 60, grace_minutes: 0, early_out_grace_minutes: 10, overtime_after_minutes: 30, weekly_off: [5] };
+  const genShift = { start_time: '09:30:00', end_time: '19:00:00', break_minutes: 60, grace_minutes: 0, early_out_grace_minutes: 10, overtime_after_minutes: 30, weekly_off: [5] };
+
+  const commOnTime = computeDay({
+    date: '2026-10-26', today: '2026-10-26', nowMin: 20 * 60,
+    user: { join_date: '2026-01-01' }, shift: commShift,
+    punches: [{ t: '09:20:00', at: '2026-10-26T09:20:00' }, { t: '19:00:00', at: '2026-10-26T19:00:00' }],
+    holiday: false, leave: null,
+  });
+  assert.equal(commOnTime.status, 'present');
+  assert.equal(commOnTime.late_minutes, 0);
+
+  const commLate = computeDay({
+    date: '2026-10-26', today: '2026-10-26', nowMin: 20 * 60,
+    user: { join_date: '2026-01-01' }, shift: commShift,
+    punches: [{ t: '09:21:00', at: '2026-10-26T09:21:00' }, { t: '19:00:00', at: '2026-10-26T19:00:00' }],
+    holiday: false, leave: null,
+  });
+  assert.equal(commLate.status, 'late');
+  assert.equal(commLate.late_minutes, 1);
+
+  const genOnTime = computeDay({
+    date: '2026-10-26', today: '2026-10-26', nowMin: 20 * 60,
+    user: { join_date: '2026-01-01' }, shift: genShift,
+    punches: [{ t: '09:30:00', at: '2026-10-26T09:30:00' }, { t: '19:00:00', at: '2026-10-26T19:00:00' }],
+    holiday: false, leave: null,
+  });
+  assert.equal(genOnTime.status, 'present');
+  assert.equal(genOnTime.late_minutes, 0);
+
+  const genLate = computeDay({
+    date: '2026-10-26', today: '2026-10-26', nowMin: 20 * 60,
+    user: { join_date: '2026-01-01' }, shift: genShift,
+    punches: [{ t: '09:31:00', at: '2026-10-26T09:31:00' }, { t: '19:00:00', at: '2026-10-26T19:00:00' }],
+    holiday: false, leave: null,
+  });
+  assert.equal(genLate.status, 'late');
+  assert.equal(genLate.late_minutes, 1);
+});
+
 test('overtime eligibility control at employee and shift level', () => {
   const noOtUser = computeDay({
     date: '2026-10-26', today: '2026-10-26', nowMin: 23 * 60,

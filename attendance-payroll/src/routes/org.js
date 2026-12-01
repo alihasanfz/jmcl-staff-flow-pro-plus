@@ -32,7 +32,7 @@ const shift = z.object({
   name: z.string().trim().min(1).max(60),
   startTime: time, endTime: time,
   breakMinutes: z.coerce.number().int().min(0).max(240).default(60),
-  graceMinutes: z.coerce.number().int().min(0).max(120).default(10),
+  graceMinutes: z.coerce.number().int().min(0).max(120).default(0),
   earlyOutGraceMinutes: z.coerce.number().int().min(0).max(120).default(10),
   overtimeAfterMinutes: z.coerce.number().int().min(0).max(240).default(30),
   weeklyOff: z.array(z.number().int().min(0).max(6)).max(6).default([5]),

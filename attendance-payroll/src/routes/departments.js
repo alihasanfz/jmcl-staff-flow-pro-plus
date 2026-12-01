@@ -136,7 +136,7 @@ router.get('/', wrap(async (req, res) => {
            s.name AS shift_name,
            to_char(s.start_time, 'HH24:MI') AS shift_start,
            to_char(s.end_time, 'HH24:MI') AS shift_end,
-           COALESCE(s.grace_minutes, 10) AS shift_grace,
+           COALESCE(s.grace_minutes, 0) AS shift_grace,
            COALESCE(s.early_out_grace_minutes, 10) AS shift_early_grace,
            COALESCE(s.overtime_after_minutes, 30) AS shift_ot_after,
            COALESCE(s.break_minutes, 60) AS shift_break,

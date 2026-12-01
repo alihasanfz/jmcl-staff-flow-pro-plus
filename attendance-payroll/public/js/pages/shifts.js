@@ -163,7 +163,7 @@ export async function render(view) {
             <input type="number" name="breakMinutes" min="0" max="240" value="${shift?.break_minutes ?? 60}">
           </label>
           <label>Late Grace Period (min)
-            <input type="number" name="graceMinutes" min="0" max="120" value="${shift?.grace_minutes ?? 15}">
+            <input type="number" name="graceMinutes" min="0" max="120" value="${shift?.grace_minutes ?? 0}">
           </label>
           <label>Early Departure Grace (min)
             <input type="number" name="earlyOutGraceMinutes" min="0" max="120" value="${shift?.early_out_grace_minutes ?? 15}">

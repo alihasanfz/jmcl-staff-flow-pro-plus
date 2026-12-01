@@ -76,9 +76,23 @@ async function firstRun() {
       VALUES 
         ('Store (08:00 AM – 05:00 PM)', '08:00:00', '17:00:00', 60, 0, 10, 30, '{5}', true, false),
         ('Commercial (09:20 AM – 07:00 PM)', '09:20:00', '19:00:00', 60, 0, 10, 30, '{5}', false, false),
-        ('ZK-uFace800 (09:30 AM – 07:00 PM)', '09:30:00', '19:00:00', 60, 10, 10, 30, '{5}', true, false)
+        ('ZK-uFace800 (09:30 AM – 07:00 PM)', '09:30:00', '19:00:00', 60, 0, 10, 30, '{5}', true, false)
       ON CONFLICT (name) DO NOTHING
     `);
+
+    // Zero-grace policy on default shifts: 1 minute past shift start (e.g. 08:01, 09:21, 09:31) is Late
+    await query(`
+      UPDATE shifts
+         SET grace_minutes = 0
+       WHERE name IN (
+         'General (09:00–18:00)',
+         'Early (07:00–15:00)',
+         'Store (08:00 AM – 05:00 PM)',
+         'Commercial (09:20 AM – 07:00 PM)',
+         'ZK-uFace800 (09:30 AM – 07:00 PM)'
+       )
+         AND grace_minutes = 10
+    `).catch(() => { });
 
     // Ensure company departments have a default shift (without overwriting admin customizations)
     const factoryDepts = [

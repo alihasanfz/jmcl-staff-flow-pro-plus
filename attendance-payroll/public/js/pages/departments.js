@@ -94,7 +94,7 @@ export async function render(view) {
       ${filtered.map((d) => {
         const start = d.shift_start || '09:30';
         const end = d.shift_end || '19:00';
-        const grace = d.shift_grace ?? 10;
+        const grace = d.shift_grace ?? 0;
         const brk = d.shift_break ?? 60;
         return html`
           <tr>
@@ -162,7 +162,7 @@ export async function render(view) {
     const isEdit = Boolean(dept);
     const defaultStart = dept?.shift_start || (dept?.name?.toLowerCase().includes('commercial') ? '09:20' : dept?.name?.toLowerCase().includes('store') ? '08:00' : '09:30');
     const defaultEnd = dept?.shift_end || (dept?.name?.toLowerCase().includes('store') ? '17:00' : '19:00');
-    const defaultGrace = dept?.shift_grace ?? (dept?.name?.toLowerCase().includes('commercial') || dept?.name?.toLowerCase().includes('store') ? 0 : 10);
+    const defaultGrace = dept?.shift_grace ?? 0;
     const defaultBreak = dept?.shift_break ?? 60;
 
     modal({
@@ -230,7 +230,7 @@ export async function render(view) {
             if (!opt || !opt.value) return;
             form.inTime.value = opt.dataset.start || '09:30';
             form.outTime.value = opt.dataset.end || '19:00';
-            form.graceMinutes.value = opt.dataset.grace ?? '10';
+            form.graceMinutes.value = opt.dataset.grace ?? '0';
             form.breakMinutes.value = opt.dataset.break ?? '60';
             form.overtimeEligible.checked = opt.dataset.ot !== '0';
           });
